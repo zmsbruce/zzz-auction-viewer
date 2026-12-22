@@ -22,7 +22,7 @@ from recognition.legacy import norm,ocr,mark,RapidOCR,board,faces
 from recognition.grid import GridScan
 from recognition.state import BoardState
 from contour_v2 import decoder as grid_decoder
-from miyabi import Miyabi
+from group_reveals import ProgressiveGrades
 from recognition.overlays import Frames,opening_badge,picker_open
 from recognition.evidence import StableObjects,mask as tile_mask
 from extract import RC,tag,ref
@@ -140,7 +140,7 @@ class Reader:
     self.duplicates=set()
     self.failed_evidence=None;self.key=None;self.last_ref=None;self.ref=None;self.current=[];self.issue=None
     self.grid_disputed=False
-    self.skill=Miyabi();self.guard=self.board_state.guard
+    self.skill=ProgressiveGrades();self.guard=self.board_state.guard
     self.lastkey=None;self.n=0
     self.lastBoard=None
     self.p=None;self.tiles=[]
@@ -203,7 +203,7 @@ class Reader:
         self.generic=StableObjects();self.clue=None;self.epoch=None
         self.recheck=None;self.category_votes=None;self.failed_evidence=None;self.key=None;self.refiner.reset()
         self.frames=Frames();self.board_state=BoardState()
-        self.grid_disputed=False;self.role=role;self.hero=None;self.lastkey=None;self.lastBoard=None;self.skill=Miyabi();self.guard=self.board_state.guard;self.p=None
+        self.grid_disputed=False;self.role=role;self.hero=None;self.lastkey=None;self.lastBoard=None;self.skill=ProgressiveGrades();self.guard=self.board_state.guard;self.p=None
     self.manual=int(reach)/100 if reach in ('50','80','95') else None
     self.sync_reach()
  def sync_reach(self):

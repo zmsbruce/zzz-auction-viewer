@@ -1,11 +1,29 @@
-"""Frame-level evidence for an empty grade in Miyabi's progressive reveal."""
+"""Interpret empty grade and category reveals from the board and numeric clues."""
 
 import numpy as np
 
+from game_rules import CARDS, GRADES
 from recognition.contours import Progressive, geometry
 
-# The count comes first, followed by subtotal, area and mean where available.
-GRADE_CLUES = {"C": (8202, 8301), "B": (8203, 8302, 8102), "A": (8204, 8303, 8103, 8502)}
+
+def group_presence(facts, axis, number):
+    """True for positive evidence, False for a proven zero, None if unknown.
+
+    Numeric cards encode grade (2) and category (3) in their arguments.
+    A count, area, subtotal or mean can establish presence independently.
+    """
+    values = [v for k, v in facts.items() if k in CARDS and CARDS[k]["f"] == 8
+              and CARDS[k]["args"][1:3] == [axis, number]]
+    if any(values):
+        return True
+    highest = facts.get(8001)
+    if axis == 2 and highest in tuple(GRADES):
+        top = GRADES.index(highest) + 1
+        if number >= top:
+            return number == top
+    if 0 in values:
+        return False
+    return None
 
 
 def visible_grid(grid):
@@ -27,7 +45,7 @@ def visible_grid(grid):
     return True
 
 
-class Miyabi(Progressive):
+class ProgressiveGrades(Progressive):
     def __init__(self):
         super().__init__()
         self.frame = self.empty_vote = None
@@ -59,12 +77,12 @@ class Miyabi(Progressive):
         zeros = {}
         pending = False
         for grade in missing:
-            keys = GRADE_CLUES[grade]
-            values = [facts[k] for k in keys if k in facts]
-            if grade == facts.get(8001) or any(values):
+            index = GRADES.index(grade)
+            present = group_presence(facts, 2, index + 1)
+            if present:
                 return facts
-            zeros[keys[0]] = 0
-            if 0 not in values and grade not in self.closed:
+            zeros[8202 + index] = 0
+            if present is None and grade not in self.closed:
                 pending = True
 
         if pending:

@@ -1,11 +1,12 @@
-"""Miyabi can reveal every item of a grade even when there are none."""
+"""Empty grade, category and skill reveals across the playable roster."""
 
 from unittest.mock import patch
 
 import cv2 as cv
 import numpy as np
 
-from game_rules import VENUES, WEALTHY
+from clue_feedback import missing_outline
+from game_rules import CARDS, CATS, GRADES, ROLES, VENUES, WEALTHY
 from decision.opponents import Ledger
 from reader import Reader
 from valuation.bank import Bank
@@ -196,3 +197,81 @@ def test_independent_zero_clues_and_multiple_empty_grades():
     r.facts = {8502: 7000}
     settle(r, im, 3, 6.)
     assert r.issue and r.skill.closed == "CB"
+
+
+def public_view(r, hero, rd, key, im, start):
+    r.phase, r.lastRound = "pub", rd
+    for i in range(3):
+        offers = [dict(id=key, given=True, price=None)]
+        r.offer_values(rd, offers)
+        r.audit = dict(round=rd, offers=offers)
+        r._prepare_grid(im, rd, hero, None, start + i * .25)
+    view = r.explain(dict(r.update(im), mode="read", round=rd))
+    r.feedback.observe(r, view, str)
+    return view
+
+
+def test_other_roles_keep_pricing_without_revealed_targets():
+    empty, populated = board(), board(B)
+    for hero in ROLES:
+        if hero == 2:
+            continue  # The progressive skill has its own timing checks above.
+        r = reader()
+        if hero == 5:
+            r.disclosures.listed.add(CATS[0])
+        for rd, key, im in [(1, 3005, empty), (2, 7001, populated)]:
+            view = public_view(r, hero, rd, key, im, rd * 3.)
+            assert r.hero == hero and not r.issue and not r.skill.closed
+            assert view["q"] and not r.facts
+            assert view["reason"] == "未读到对应轮廓 · 按已有线索估值"
+            assert not view["clueUpdate"]["applied"]
+            assert not r.complete.pending and not r.complete.proved
+        r.phase = "bid"
+        r.audit = dict(round=2)
+        r._prepare_grid(populated, 2, None, None, 9.)
+        info = r.update(populated)
+        assert not r.issue and r.final_view(dict(info, round=2)).get("cap") is not None
+
+
+def test_late_public_outline_replaces_empty_feedback():
+    r = reader()
+    first = public_view(r, 5, 1, 3001, board(), 0.)
+    assert first["clueUpdate"]["status"] == "未读到对应轮廓"
+    assert not r.facts
+    second = public_view(r, 5, 1, 3001, board(C), 1.)
+    assert second["clueUpdate"]["applied"] and second["clueUpdate"]["detail"] == "1 件"
+    assert "格盘已读 1 件" in second["reason"]
+    assert r.facts.get(8202) != 0
+
+
+def test_empty_status_follows_the_displayed_estimate_and_respects_occlusion():
+    r = reader()
+    settle(r, board(), 1)
+    public_view(r, 2, 1, 3001, board(), 3.)
+    r.box = dict(q=[1, 2, 3, 4])
+    view = dict(mode="read", q=r.box["q"], closed="C")
+    r.feedback.observe(r, view, str)
+    assert view["reason"] == "已知信息 · C 级 0 件"
+    assert not r.facts
+    r.audit["picker_open"] = True
+    view = dict(mode="read", q=r.box["q"], closed="C", reason="遮挡")
+    r.feedback.observe(r, view, str)
+    assert view["reason"] == "遮挡"
+
+
+def test_whole_group_feedback_distinguishes_unknown_from_zero():
+    for i, grade in enumerate(GRADES):
+        card = CARDS[3001 + i]
+        assert missing_outline(card, [], {}, "")[0] == "未读到对应轮廓"
+        assert missing_outline(card, [], {8202 + i: 0}, "") == ("已知信息", f"{grade} 级 0 件")
+        assert missing_outline(card, [dict(q=grade)], {}, "") is None
+    for key in range(7001, 7007):
+        card = CARDS[key]
+        number = card["args"][1]
+        name = CATS[number - 1]
+        assert missing_outline(card, [], {}, "")[0] == "未读到对应轮廓"
+        assert missing_outline(card, [], {8508 + number: 0}, "") == ("已知信息", f"{name} 0 件")
+        assert missing_outline(card, [dict(c=name)], {}, "") is None
+    assert missing_outline(CARDS[3001], [], {}, "C") == ("已知信息", "C 级 0 件")
+    assert missing_outline(CARDS[3005], [], {8001: "S"}, "") == ("已知信息", "Z 级 0 件")
+    assert missing_outline(CARDS[3005], [], {8206: 1}, "")[0] == "未读到对应轮廓"
