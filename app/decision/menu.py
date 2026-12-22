@@ -263,6 +263,9 @@ def partial_prices(view):
 
 class MenuAdvice:
     """Use current economic evidence. Never lock a slot or count repeated frames."""
+    REFERENCE_SECONDS = 8
+    FINAL_SECONDS = 4
+
     def __init__(self):
         self.key=None
         self.start=None
@@ -270,7 +273,8 @@ class MenuAdvice:
         self.candidate=None
 
     def apply(self, view, evidence, now):
-        view.pop("buyOptions",None)
+        for field in ("buyOptions","menuReference","menuEnded","lotUncertain","tentativeSlot","tentativeNet"):
+            view.pop(field,None)
         previous,self.pair=self.pair,None
         cards=[c for c in view.get("cards") or () if not c.get("dominated")]
         if any(c.get("priceLabel") == "样本不足" for c in cards):
@@ -292,9 +296,14 @@ class MenuAdvice:
             last,at=self.tick
             # Missing OCR cannot move a late decision back to early.
             # A confirmed auction extension can. Never invent a clock value.
-            final=last>0 and (last<=4 or (seconds is None and now-at>=last-4))
+            remaining=last-(now-at)
+            expired=remaining<=0
+            near=0<remaining<=self.REFERENCE_SECONDS
+            final=0<remaining<=self.FINAL_SECONDS
         else:
+            expired=False
             final=view.get("menuElapsed",now-self.start)>=15
+            near=final
         from refine import estimate_deltas
         for c in cards:
             caps=c.get("batchCaps",[])
@@ -330,7 +339,7 @@ class MenuAdvice:
         # A transient confidence crossing must not trigger a purchase cue.
         # Count distinct growing batches, never repeated display frames.
         checking=False
-        if view["phase"]=="buy" and certain and not tied and not final and seconds!=0:
+        if view["phase"]=="buy" and certain and not tied and not final and not expired:
             identity=(key,evidence,tuple(c["fee"] for c in cards),best["slot"])
             n=best["samples"]
             prior=self.candidate
@@ -344,7 +353,7 @@ class MenuAdvice:
             self.candidate=None
         options=()
         comparable=False
-        if view["phase"]=="buy" and tied and not final:
+        if view["phase"]=="buy" and tied and not final and not expired:
             # Only recommend the two highest net gains. Require both lower
             # bounds above cost and independent new samples for BOTH slots.
             top=sorted(cards,key=lambda c:(-c["gain"],c["slot"]))[:2]
@@ -366,8 +375,28 @@ class MenuAdvice:
                     options=slots
         for field in ("slot","lotOffer","lotLimit"):
             view.pop(field,None)
-        if seconds==0 or (seconds is None and self.tick and self.tick[0]==0):
-            view.update(mode="read",title="等待切换",reason="倒计时结束，暂不操作")
+        if expired:
+            view.update(mode="read",menuEnded=True,title="等待切换" if last==0 else "核对倒计时",
+                        reason="等待加时或切换，暂不操作")
+        elif near and enough and not options and not view["clueConsensus"]["clear"]:
+            # Give a silent, reversible preference before the final window.
+            # A close call never becomes a confident cue solely due to time.
+            lot=view["phase"]=="lot"
+            slot=best["slot"] if best["gain"]>0 else None
+            choice="不跟价" if lot else "跳过本轮"
+            if slot:
+                choice=f"第 {slot} 张"
+                if final:
+                    choice=("竞拍" if lot else "选")+choice
+            view.update(mode="read",menuReference=dict(slot=slot,net=best["gain"]),
+                        title="参考 · "+choice,
+                        reason=f"暂估净增 {best['gain']:+,} 币 · "+("按当前期望" if final else "仍在复核"))
+            if final:
+                view["mode"]="go" if slot else "pass"
+                if slot:
+                    view["slot"]=slot
+                    if lot:
+                        view.update(lotOffer=best["fee"],lotLimit=best["budget"])
         elif (view["phase"]=="lot" and enough and not certain and not passed
               and any(c["estimateRange"][0]<=c["fee"]<c["estimateRange"][1] for c in cards)):
             # Report the current preference and its signed net, even as the
@@ -390,17 +419,16 @@ class MenuAdvice:
             names="、".join(map(str,close))
             view.update(mode="read",title=f"第 {names} 张收益接近",
                         reason=f"均值得买 · 第 {best['slot']} 张暂估净增 {best['gain']:,} 币")
-        elif (certain or final) and best["gain"]>0:
+        elif certain and best["gain"]>0:
             slot=best["slot"]
             lot=view["phase"]=="lot"
-            note=" · 收益接近" if tied else " · 误差较大" if not certain else ""
             view.update(mode="go",slot=slot,title=("竞拍" if lot else "选")+f"第 {slot} 张",
-                        reason=f"预计净增 {best['gain']:,} 币"+note)
+                        reason=f"预计净增 {best['gain']:,} 币")
             if lot:
                 view.update(lotOffer=best["fee"],lotLimit=best["budget"])
-        elif passed or final:
+        elif passed:
             view.update(mode="pass",title="跳过本轮" if view["phase"]=="buy" else "不跟线索价",
-                        reason="当前估值未覆盖成本" if passed else "按当前期望收益判断 · 仍有不确定性")
+                        reason="当前估值未覆盖成本")
         else:
             view.update(mode="read",title="暂观望" if enough else "正在复核线索",
                         reason=f"第 {best['slot']} 张 · 暂估净增 {best['gain']:+,} 币")

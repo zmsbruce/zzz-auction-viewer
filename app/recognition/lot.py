@@ -103,7 +103,7 @@ class Lot:
     def publish(self, view, audit):
         """Do not redirect a possibly leading player to another card."""
         slot = audit.get("lot_lock") or audit.get("lot_pending")
-        if not slot and not audit.get("lot_owner_unknown"):
+        if view.get("menuEnded") or (not slot and not audit.get("lot_owner_unknown")):
             return view
         # A rising price alone censors ownership, not the relative value
         # of the offers. Retain a conditional ranking, never a click or
@@ -112,6 +112,23 @@ class Lot:
         passing = view.get("mode")=="pass"
         for k in ("slot", "lotOffer", "lotLimit"):
             view.pop(k, None)
+        if slot:
+            view.pop("menuReference", None)
+        elif view.get("menuReference"):
+            if not audit.get("lot_live") or audit.get("lot_retry"):
+                view.pop("menuReference")
+                view.update(mode="read", lotWatch=True, title="核对线索报价", reason="等候三张价格读全")
+                return view
+            # Keep the conditional reference visible without implying ownership.
+            ref = view["menuReference"]
+            label = f"未领拍参考第 {ref['slot']} 张" if ref["slot"] else "参考 · 不跟价"
+            view.update(mode="read", lotWatch=True, title=label,
+                        reason=f"暂估净增 {ref['net']:+,} 币 · 已领拍勿加价或换卡")
+            if preferred:
+                view["lotPriority"] = preferred
+            elif passing:
+                view["lotSkip"] = True
+            return view
         if view.get("partialPrices") and not slot:
             view.update(mode="read", lotWatch=True, reason="仅比较已报价卡 · 已领拍勿换卡")
             return view

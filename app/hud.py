@@ -46,11 +46,11 @@ def display_fields(x):
     out={k:v for k,v in x.items() if k not in ("seq","ms","gridRuntime","continuation","marketInfo","clueLog","priceAge")}
     j=x.get("journal") or {}
     out["journal"]={"ok":j.get("ok"),"grid":{k:(j.get("grid") or {}).get(k) for k in ("error","dropped")}}
-    if x.get("phase")=="lot" and x.get("cards") and not (x.get("rush") or {}).get("take"):
+    if x.get("phase")=="lot" and x.get("cards") and not x.get("menuEnded") and not (x.get("rush") or {}).get("take"):
         # Repaint only the best available offer. Changes on lower-ranked
         # cards still affect the ranking but need not flash the compact HUD.
         out.pop("lotQuote", None)
-        if not (x.get('lotPending') or x.get('readOnly') or x.get('partial') or x.get('lotSkip')):
+        if not (x.get('lotPending') or x.get('readOnly') or x.get('partial') or x.get('lotSkip') or x.get('menuReference')):
             priority=x.get('slot') or x.get('lotPriority')
             offer=next((c for c in x["cards"] if priority and c.get("slot")==priority),None)
             if offer and offer.get("fee") and (offer.get("gain") or 0)>0:
@@ -60,10 +60,10 @@ def display_fields(x):
         out.pop("partial",None)
         if not x.get('partial') and x.get('mode')=='pass':
             out["lotSkip"]=True
-        if not x.get("partialPrices") and not x.get("lotPending") and not x.get("slot") and not x.get('lotPriority') and not x.get('lotOwnerUnknown'):
+        if not x.get("menuReference") and not x.get("partialPrices") and not x.get("lotPending") and not x.get("slot") and not x.get('lotPriority') and not x.get('lotOwnerUnknown'):
             out.update(mode="read",title="三张均不跟" if out.get('lotSkip') else "核对线索报价",
                        reason="达到上限" if out.get('lotSkip') else "核对新价，暂不换卡")
-        if out.get("slot"):
+        if out.get("slot") and not x.get("menuReference"):
             out["reason"]="按当前报价比较"
         out["limitPanel"]=True
     return out
@@ -444,9 +444,12 @@ class HUD(Paint):
             self.txt(17,108,reason if '暂' in reason else title+' · 复核中',13,YELLOW,'bold',310)
             return
         if x.get('limitPanel') or x.get('partialPrices'):
+            reference=x.get('menuReference')
             for i,c in enumerate(cards[:3]):
                 left=14+i*99
                 focus=c.get('slot') in (x.get('slot'),x.get('lotPending'),x.get('lotPriority'),None if x.get('lotPending') else x.get('partialSlot'))
+                if reference:
+                    focus=c.get('slot')==reference['slot']
                 tone=YELLOW if focus else WHITE
                 self.txt(left+45,51,str(i+1)+(' 号暂估' if c.get('valueStable') is False else ' 号上限'),12,tone,'bold',90,'c')
                 value=c.get('budget')
@@ -456,6 +459,8 @@ class HUD(Paint):
                 reason=f"第 {x['lotPending']} 张竞价中 · 勿切换"
             elif x.get("partialPrices"):
                 reason=title
+            elif reference:
+                reason=f"{title} · 净增 {reference['net']:+,}"
             elif x.get("lotUncertain"):
                 reason=f"收益未定 · 第 {x['tentativeSlot']} 张暂估 {x['tentativeNet']:+,}"
             elif selected:
@@ -475,6 +480,8 @@ class HUD(Paint):
                 note=x.get('reason','')
             if x.get('lotUncertain') and not x.get('lotPending'):
                 note='报价仍在估值误差范围内 · 已领拍勿加'
+            if reference:
+                note='按当前期望 · 已领拍勿加价或换卡' if x['clueConsensus']['late'] else '仍在复核 · 已领拍勿加价或换卡'
             if x.get('lotQuote'):
                 fee,gain=x['lotQuote']
                 note=f'按钮 {fee:,}   ·   距上限还有 {gain:,} 币'
@@ -511,7 +518,7 @@ class HUD(Paint):
             self.tag('选卡参考')
             self.txt(119,58,'第 '+str(selected['slot'])+' 张',24,YELLOW,'bold',115,'l',True,.5,True)
             reason=selected['name']+' · '+cash(selected['fee'])+' 币'
-        elif mode=='go' and selected:
+        elif mode=='go' and selected and not x.get('menuReference'):
             self.tag('选购线索' if phase=='buy' else '竞拍线索')
             self.txt(119,58,'第 '+str(x['slot'])+' 张',24,YELLOW,'bold',115,'l',True,.5,True)
             for i in range(3):
@@ -533,7 +540,7 @@ class HUD(Paint):
             color=YELLOW if mode in ('go','read','done') else RED if mode=='stop' or title=='停手' else WHITE
             self.stripe(16,48,2,color,21)
             self.txt(38,58,title,22 if len(title)<=12 else 17,color,'bold',257,'l',True,.5,True)
-            if mode=='pass' and cards and not x.get('partial'):
+            if mode=='pass' and cards and not x.get('partial') and not x.get('menuReference'):
                 best=max((c for c in cards if c.get('gain') is not None),key=lambda c:c['gain'],default=None)
                 if best:reason='第 '+str(best['slot'])+' 张  ·  现价 '+cash(best.get('fee'))+'  ·  '+(best.get('priceLabel') or '上限 '+cash(best.get('budget')))
         update=x.get('clueUpdate') or {}
@@ -887,7 +894,8 @@ class HUD(Paint):
         if x.get('entryFee'):paid='入场 '+wan(x['entryFee'])+' + '+cash(x.get('spent'))
         self.txt(613,145,paid,13,YELLOW,'bold',142,'r')
         cards=x.get('cards') or []
-        chosen=next((c for c in cards if c.get('slot')==(x.get('slot') or x.get('lotPriority'))),None)
+        preferred=x.get('slot') or x.get('lotPriority') or (x.get('menuReference') or {}).get('slot')
+        chosen=next((c for c in cards if c.get('slot')==preferred),None)
         if z:
             names={'now':'现在抢','third':'第三轮抢','wait':'不主动抢'}
             trials=[(names[k],j['net']) for k,j in z['plans'].items()]
@@ -912,7 +920,7 @@ class HUD(Paint):
                 b='末尾 '+str(order['tail'])+' 格出现新 A 约 '+pct(order['probability'])+' · 参考此前 '+str(order['n'])+' 局'
         if cards:
             for j,c in enumerate(cards[:3]):
-                left=14+j*203;on=c['slot'] in (x.get('slot'),x.get('lotPriority'),x.get('lotPending')) or c['slot'] in x.get('buyOptions',())
+                left=14+j*203;on=c['slot'] in (preferred,x.get('lotPending')) or c['slot'] in x.get('buyOptions',())
                 self.rect(left,165,left+198,234,YELLOW if on else '#444448',7)
                 self.rect(left+1.5,166.5,left+196.5,232.5,('#383532','#1c1916') if on else ('#303033','#19191c'),6)
                 self.dot(left+15,179,9,YELLOW if on else '#101012')

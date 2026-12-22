@@ -8,12 +8,15 @@ from bisect import bisect
 from functools import lru_cache
 from math import comb
 from random import Random
+from sys import getsizeof
+from types import MappingProxyType
 
 import numpy as np
 from game_rules import GRADES
 from grid_geometry import FULL, H, W, packed_prefix, rect
 
 from .venue import SHAPES
+from .work import checkpoint
 
 BITS = tuple(rect(0, 0, w, h) for w, h in SHAPES)
 ORIGINS = tuple(
@@ -24,6 +27,11 @@ ORIGINS = tuple(
     )
     for i in range(W * H)
 )
+
+# One immutable board per process. Worker jobs deserialize a fresh bank on
+# every submission, so neither bank identity nor a cache on the bank survives.
+_PARTITION_BYTES = 48 * 1024 * 1024
+_last_partition = None
 
 
 class SearchExhausted(ValueError):
@@ -51,6 +59,8 @@ class Completions:
         required=0,
         compatible=None,
     ):
+        global _last_partition
+        checkpoint()
         self.start = FULL ^ mask
         self.end = (mask | required).bit_length()
         self.target = target
@@ -61,32 +71,68 @@ class Completions:
         self.shapes = shapes
         self.mix = normalize(mixture @ shapes)
         self.by_size = shapes.T.tolist()
-        limit = capacity
+        self.n = n
+        self.length_cdf = {}
+        self.options = {}
+        # A marker's footprint alone does not encode its grade, category or
+        # allowed orientations. Compare the actual exclusions, without keeping
+        # the callback (and the entire layout it closes over) in the cache.
+        blocked = frozenset(
+            move for row in ORIGINS for move in row
+            if not move[1] & mask and not compatible(*move)
+        ) if compatible else frozenset()
+        key = (mask, n, capacity, target, required, self.mix.dtype.str, self.mix.tobytes(), blocked)
+        cached = _last_partition
+        if cached is not None and cached[0] == key:
+            _, self.paths, self.root, self.minimum = cached
+            return
+        # Keep the count law, random draws and lazily built sampling CDFs
+        # local to this solve. Publish the complete table in one assignment.
+        self.paths, self.root = self._partition(capacity, blocked)
+        self.minimum = int(np.flatnonzero(self.root)[0])
+        checkpoint()
+        # Bound retained storage in constant time. Each state owns one array
+        # the size of root and at most one reference per orientation. The
+        # move tuples themselves are shared with the static ORIGINS table.
+        per_state = getsizeof(FULL) + getsizeof((None, None)) + getsizeof(SHAPES) + getsizeof(self.root)
+        size = getsizeof(self.paths) + getsizeof(blocked) + getsizeof(self.root) + len(self.paths) * per_state
+        if size > _PARTITION_BYTES:
+            return
+        self.paths = MappingProxyType(self.paths)
+        _last_partition = key, self.paths, self.root, self.minimum
+
+    def _partition(self, limit, blocked):
         stop = np.zeros(limit + 1)
         stop[0] = 1.0
+        stop.flags.writeable = False
         weights = self.mix.tolist()
-        self.paths = {}
+        paths = {}
 
         @lru_cache(None)
         def solve(free):
-            if solve.cache_info().currsize > 100000:
+            states = solve.cache_info().currsize
+            if states > 100000:
                 raise SearchExhausted("空洞组合过多，等待更多轮廓")
+            if states % 1024 == 0:
+                checkpoint()
             first = (free & -free).bit_length() - 1
             if not free or first >= self.end:
                 return stop
             total = np.zeros(limit + 1)
             options = []
-            for s, bits in ORIGINS[first]:
-                if target is not None and bits.bit_length() > target:
+            for move in ORIGINS[first]:
+                s, bits = move
+                if self.target is not None and bits.bit_length() > self.target:
                     continue
                 if bits & ~free or not weights[s]:
                     continue
-                if compatible and not compatible(s, bits):
+                if blocked and move in blocked:
                     continue
                 next_mass = solve(free ^ bits)
                 total[1:] += weights[s] * next_mass[:-1]
-                options.append((s, bits))
-            self.paths[free] = (options, total)
+                options.append(move)
+            total.flags.writeable = False
+            paths[free] = (tuple(options), total)
             return total
 
         try:
@@ -96,18 +142,14 @@ class Completions:
             solve = None  # Release the recursive closure and its board immediately.
         if not root.any():
             raise ValueError("没有符合连续摆放约束的组合")
-        self.minimum = int(np.flatnonzero(root)[0])
-        self.length_cdf = {}
+        return paths, root
+
+    def distribution(self, lengths, prior):
         # Each ordered partition places n visible objects at particular
         # ranks among k+n starts. Under exchangeability a specific set of
         # ranks has probability 1/comb(k+n,k). Omitting this factor rewards
         # breaking a single large cavity into many small objects.
         # Extra hidden objects may still start after the last visible cell.
-        self.n = n
-        self.root = root
-        self.options = {}
-
-    def distribution(self, lengths, prior):
         root = self.root
         n = self.n
         prob = []

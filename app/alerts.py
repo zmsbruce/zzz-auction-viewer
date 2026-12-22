@@ -62,7 +62,7 @@ class Tracker:
         self.match=None;self.sent=set();self.last_price=-1.
     def observe(self,x,now,enabled):
         match=x.get('match')
-        if not enabled or not match or x.get('partial') or x.get('leading'):
+        if not enabled or not match or x.get('partial') or x.get('leading') or x.get('menuReference'):
             return
         if match!=self.match:
             self.match=match;self.sent.clear();self.last_price=-1.

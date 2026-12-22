@@ -890,7 +890,7 @@ function show(x){
 
  current=x;render(document,x);if(popup&&!popup.closed)render(popup.document,x);
  el('offers').hidden=!x.cards;el('list').replaceChildren();
- for(const c of x.cards||[]){const d=document.createElement('div');d.className='card'+(c.slot===(x.slot||x.lotPriority||x.lotPending)?' chosen':'');d.innerHTML='<i></i><div><strong></strong><small></small></div><b class="profit"></b>';d.querySelector('i').textContent=c.slot;d.querySelector('strong').textContent=c.name;d.querySelector('small').textContent='当前 '+cash(c.fee)+' · '+(c.priceLabel||'参考上限 '+cash(c.budget))+' · '+c.why+(c.precision?(c.precision.oneItem?' · 单件信号下整箱模拟均方根误差 ':' · 模拟估值均方根误差 ')+cash(c.precision.before)+' → '+cash(c.precision.after)+' 币':'');d.querySelector('b').textContent=x.informationOnly?(c.slot===x.slot?'优先':''):c.gain==null?'待核对':(c.gain>=0?'+':'')+cash(c.gain);el('list').append(d)}
+ for(const c of x.cards||[]){const d=document.createElement('div');d.className='card'+(c.slot===(x.slot||x.lotPriority||x.lotPending||x.menuReference?.slot)?' chosen':'');d.innerHTML='<i></i><div><strong></strong><small></small></div><b class="profit"></b>';d.querySelector('i').textContent=c.slot;d.querySelector('strong').textContent=c.name;d.querySelector('small').textContent='当前 '+cash(c.fee)+' · '+(c.priceLabel||'参考上限 '+cash(c.budget))+' · '+c.why+(c.precision?(c.precision.oneItem?' · 单件信号下整箱模拟均方根误差 ':' · 模拟估值均方根误差 ')+cash(c.precision.before)+' → '+cash(c.precision.after)+' 币':'');d.querySelector('b').textContent=x.informationOnly?(c.slot===x.slot?'优先':''):c.gain==null?'待核对':(c.gain>=0?'+':'')+cash(c.gain);el('list').append(d)}
  el('box').hidden=!x.phase||final;
  el('tiles').textContent=x.layouts?'约 '+x.layouts+' 种有效摆法':'';
  const changes=el('changes');changes.replaceChildren();

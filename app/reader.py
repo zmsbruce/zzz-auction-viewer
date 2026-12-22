@@ -816,6 +816,9 @@ class Reader:
     return dict(value=value,cost=cost,winnerNet=net,won=True if mark_value>=5 else False if mark_value<=-23 else None)
  def rush_status(self,im,x):
     r=x.get('round')
+    if x.get('menuEnded') or x.get('menuSeconds')==0:
+        self.button=None
+        return
     if self.rush_confirmed and self.rush_confirmed[0]==r:
         self.button=None
         x['confirmedRush']=self.rush_confirmed[1]
@@ -868,6 +871,7 @@ class Reader:
     if z['take']:
         x.pop('slot',None)
         x.pop('buyOptions',None)
+        x.pop('menuReference',None)
         x.update(mode='go',title='可考虑抢拍 · '+coins(fee),
                  reason='模拟净增 '+coins(z['delta'])+' · 先不加购线索')
  def read(self,im):
@@ -1590,9 +1594,14 @@ class Reader:
         self.audit['menu_clock_source']=clock.source
         if clock.result is not None and clock.verified is not None and now-clock.verified<.5:
             info['menuSeconds']=clock.result
+        elif clock.last==0:
+            # An unreadable frame cannot reopen a menu after a confirmed zero.
+            info['menuEnded']=True
         info['menuElapsed']=int(now-self.menu_clock[3])
     return self.choose(phase,r,rows,info)
  def choose(self,phase,r,rows,info):
+    if info.get('menuSeconds')==0 or info.get('menuEnded'):
+        return out('read','等待切换','倒计时结束，暂不操作',**dict(info,menuEnded=True))
     if (self.p and (self.p.get("cellPrice") or {}).get("exact")
         and not any(given for _,_,given in rows) and not self.audit.get("lot_lock")
         and not self.audit.get("lot_pending")):
