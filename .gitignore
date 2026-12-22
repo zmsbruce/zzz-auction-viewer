@@ -55,6 +55,7 @@
 !/app/learning_gate.py
 !/app/manifest.py
 !/app/market_log.py
+!/app/miyabi.py
 !/app/native_capture.py
 !/app/outcome.py
 !/app/peer.py
@@ -168,6 +169,7 @@ runtime/
 !/trained/regions.npz
 !/trained/position_pressure.npz
 !/test_complete_reveals.py
+!/test_miyabi_empty.py
 !/test_rush_resume.py
 !/test_catalogue_position.py
 !/test_candidate_tilt.py
