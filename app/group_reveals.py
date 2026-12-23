@@ -1,5 +1,6 @@
 """Interpret empty grade and category reveals from the board and numeric clues."""
 
+import cv2 as cv
 import numpy as np
 
 from game_rules import CARDS, GRADES
@@ -45,6 +46,37 @@ def visible_grid(grid):
     return True
 
 
+def possible_grade(grid, grades, solid):
+    """Weak colour can veto a zero vote, never establish an item or price."""
+    # Average neighbouring pixels before testing colour. Near-black gaps
+    # and neutral board texture can have high HSV saturation from noise.
+    small = cv.resize(grid, (180, 150), interpolation=cv.INTER_AREA)
+    hsv = cv.cvtColor(small, cv.COLOR_BGR2HSV)
+    hue, sat, val = cv.split(hsv)
+    # Absolute channel spread of at least six levels, including faded
+    # but bright panels. Avoid an 8-bit product overflow.
+    coloured = (val >= 12) & (sat.astype(np.uint16) * val >= 6 * 255)
+    for t in solid:
+        # Artwork on known items cannot be a separate hidden footprint.
+        x, y = t["x"] * 15, t["y"] * 15
+        coloured[y:y + t["h"] * 15, x:x + t["w"] * 15] = False
+    # Hue windows match recognition.contours.colours. Require coherent
+    # colour within a cell, including narrow remnants of an occluded edge.
+    for grade, lo, hi in (("C", 57, 88), ("B", 95, 120), ("A", 126, 151)):
+        if grade not in grades:
+            continue
+        mask = coloured & (hue >= lo) & (hue <= hi)
+        cells = mask.reshape(10, 15, 12, 15).transpose(0, 2, 1, 3)[:, :, 1:14, 1:14]
+        if (cells.mean((2, 3)) > .19).any():
+            return True
+        # Chroma bleeding from adjacent JPEG blocks can leave a single
+        # dark line. A narrow edge needs contrast with the board itself.
+        edges = cells & (val.reshape(10, 15, 12, 15).transpose(0, 2, 1, 3)[:, :, 1:14, 1:14] >= 36)
+        if (edges.sum(2) >= 9).any() or (edges.sum(3) >= 9).any():
+            return True
+    return False
+
+
 class ProgressiveGrades(Progressive):
     def __init__(self):
         super().__init__()
@@ -62,7 +94,7 @@ class ProgressiveGrades(Progressive):
         if self.closed == "CBA"[:epoch[1]] and {t["q"] for t in self.saved}.issuperset(self.closed):
             return
         if visible_grid(grid):
-            self.frame = (epoch, now, previous)
+            self.frame = (epoch, now, previous, grid)
 
     def observe_tiles(self, solid, r, facts, other, *args, **kwargs):
         frame, self.frame = self.frame, None
@@ -75,18 +107,20 @@ class ProgressiveGrades(Progressive):
         if not missing or any(t.get("q") in missing for items in (other, self.confirmed) for t in items):
             return facts
         zeros = {}
-        pending = False
+        uncertain = set()
         for grade in missing:
             index = GRADES.index(grade)
             present = group_presence(facts, 2, index + 1)
             if present:
                 return facts
             zeros[8202 + index] = 0
-            if present is None and grade not in self.closed:
-                pending = True
+            if present is None:
+                uncertain.add(grade)
 
-        if pending:
-            epoch, now, previous = frame
+        epoch, now, previous, grid = frame
+        if uncertain and possible_grade(grid, uncertain, solid):
+            return facts
+        if uncertain.difference(self.closed):
             key = (epoch, geometry(solid), geometry(other), tuple(sorted(facts.items())))
             start, count = now, 1
             if previous and previous[0] == key and 0 < now - previous[2] <= 1.:
