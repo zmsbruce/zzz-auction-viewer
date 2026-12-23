@@ -46,7 +46,7 @@ def visible_grid(grid):
     return True
 
 
-def possible_grade(grid, grades, solid):
+def possible_grade(grid, grades, solid, known=()):
     """Weak colour can veto a zero vote, never establish an item or price."""
     # Average neighbouring pixels before testing colour. Near-black gaps
     # and neutral board texture can have high HSV saturation from noise.
@@ -56,10 +56,10 @@ def possible_grade(grid, grades, solid):
     # Absolute channel spread of at least six levels, including faded
     # but bright panels. Avoid an 8-bit product overflow.
     coloured = (val >= 12) & (sat.astype(np.uint16) * val >= 6 * 255)
-    for t in solid:
+    for t in (*solid, *known):
         # Artwork on known items cannot be a separate hidden footprint.
         x, y = t["x"] * 15, t["y"] * 15
-        coloured[y:y + t["h"] * 15, x:x + t["w"] * 15] = False
+        coloured[y:y + t.get("h", 1) * 15, x:x + t.get("w", 1) * 15] = False
     # Hue windows match recognition.contours.colours. Require coherent
     # colour within a cell, including narrow remnants of an occluded edge.
     for grade, lo, hi in (("C", 57, 88), ("B", 95, 120), ("A", 126, 151)):
@@ -81,6 +81,19 @@ class ProgressiveGrades(Progressive):
     def __init__(self):
         super().__init__()
         self.frame = self.empty_vote = None
+
+    def rare_cells(self, other):
+        # S/Z markers are outside the progressive grades. Give point markers
+        # one cell so they can still exclude their artwork from colour scans.
+        return [dict(t, w=t.get("w") or 1, h=t.get("h") or 1)
+                for t in (*self.confirmed, *other)
+                if t.get("q") in ("S", "Z") and not t.get("region")]
+
+    def observe(self, im, r, facts, other, reference=None, full_item=False, disputed=(), art=()):
+        # A confirmed S/Z marker owns its cells. Its artwork can contain
+        # C/B/A hues; those pixels must not look like an unclear grade panel.
+        return super().observe(im, r, facts, other, reference, full_item, disputed,
+                               tuple(art) + tuple(self.rare_cells(other)))
 
     def begin_frame(self, epoch, now, grid):
         # Move the vote before any early returns. A picker, transition,
@@ -118,7 +131,7 @@ class ProgressiveGrades(Progressive):
                 uncertain.add(grade)
 
         epoch, now, previous, grid = frame
-        if uncertain and possible_grade(grid, uncertain, solid):
+        if uncertain and possible_grade(grid, uncertain, solid, self.rare_cells(other)):
             return facts
         if uncertain.difference(self.closed):
             key = (epoch, geometry(solid), geometry(other), tuple(sorted(facts.items())))

@@ -327,3 +327,31 @@ def test_desaturated_panels_and_partial_edges_interrupt_empty_votes():
             assert not r.skill.empty_vote
             grade = "CBA"[rd - 1]
             assert grade not in r.skill.closed or any(t.get("q") == grade for t in r.current)
+
+
+def rare_art_board(hue=70, x=10, y=7):
+    """A known rare item whose artwork contains pixels of a regular grade hue."""
+    im = board()
+    colour = cv.cvtColor(np.uint8([[[hue, 180, 130]]]), cv.COLOR_HSV2BGR)[0, 0]
+    top, left = 105 + 30 * y, 118 + 30 * x
+    im[top + 9:top + 21, left + 9:left + 21] = colour
+    return im
+
+
+def test_known_rare_artwork_is_not_an_unclear_grade_panel():
+    rare = [dict(x=10, y=7, w=1, h=1, q="Z", c="珠宝饰品")]
+    r = reader()
+    with patch.object(r, "read_board", return_value=rare):
+        settle(r, rare_art_board(), 1)
+    assert not r.issue and r.skill.closed == "C"
+    assert any(t.get("q") == "Z" and t["x"] == 10 and t["y"] == 7 for t in r.current)
+
+
+def test_known_rare_artwork_does_not_veto_an_empty_grade_vote():
+    rare = [dict(x=10, y=7, w=1, h=1, q="Z", c="珠宝饰品")]
+    r = reader()
+    with patch.object(r, "read_board", return_value=rare):
+        settle(r, rare_art_board(), 1)
+    assert not r.issue and r.skill.closed == "C"
+    assert not any(t.get("q") == "C" for t in r.current)
+    assert any(t.get("q") == "Z" for t in r.current)
